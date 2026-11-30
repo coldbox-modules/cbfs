@@ -54,7 +54,8 @@
 								"AWS_S3_BUCKET_NAME",
 								"ortus-cbfs-testing-disk"
 							),
-							"signatureType" : getSystemSetting( "AWS_S3_SIGNATURE_TYPE", "v4" )
+							"signatureType" : getSystemSetting( "AWS_S3_SIGNATURE_TYPE", "v4" ),
+							"throwOnRequestError" : true
 						}
 					}
 				}

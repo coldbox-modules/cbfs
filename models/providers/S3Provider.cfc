@@ -446,10 +446,10 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 
 		try {
 			variables.s3.renameObject(
-				fromBucket = variables.properties.bucketName,
-				fromURI    = arguments.source,
-				toBucket   = variables.properties.bucketName,
-				toURI      = arguments.destination,
+				oldBucketName = variables.properties.bucketName,
+				oldFileKey    = arguments.source,
+				newBucketName   = variables.properties.bucketName,
+				newFileKey      = arguments.destination,
 				acl        = visibility( arguments.source )
 			);
 		} catch ( any e ) {
