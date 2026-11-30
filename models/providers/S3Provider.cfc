@@ -452,7 +452,7 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 				toURI      = arguments.destination,
 				acl        = visibility( arguments.source )
 			);
-		} catch( any e ){
+		} catch ( any e ) {
 			throw(
 				type    = "cbfs.FileMoveException",
 				message = "Failed to move file from source to destination [Bucket: #variables.properties.bucketName#, Path: #arguments.source# -> #arguments.destination#]",
