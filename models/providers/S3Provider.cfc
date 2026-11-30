@@ -1481,7 +1481,11 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 		}
 
 		return left( arguments.path, len( prefix ) ) == prefix
-		 ? mid( arguments.path, len( prefix ) + 1 )
+		 ? mid(
+			arguments.path,
+			len( prefix ) + 1,
+			len( arguments.path ) - len( prefix )
+		)
 		 : arguments.path;
 	}
 
