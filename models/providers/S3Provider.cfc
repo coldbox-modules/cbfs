@@ -441,6 +441,8 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 			}
 		}
 
+		var sourceACL = visibility( arguments.source );
+
 		arguments.source      = buildPath( arguments.source );
 		arguments.destination = buildPath( arguments.destination );
 
@@ -450,7 +452,7 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 				oldFileKey    = arguments.source,
 				newBucketName = variables.properties.bucketName,
 				newFileKey    = arguments.destination,
-				acl           = visibility( arguments.source )
+				acl           = sourceACL
 			);
 		} catch ( any e ) {
 			throw(
@@ -471,7 +473,7 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 			}
 		);
 
-		return delete( arguments.source );
+		return true;
 	}
 
 
@@ -898,7 +900,12 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 		var sourcePath      = buildDirectoryPath( arguments.source );
 		var destinationPath = buildDirectoryPath( arguments.destination );
 
-		if ( !arguments.createPath && !this.directoryExists( destinationPath ) ) {
+		// The disk-relative forms are needed to map keys via string replacement and to
+		// resolve per-object ACLs through the public API, which applies the disk path itself.
+		var relativeSource      = removeDiskPathPrefix( arguments.source );
+		var relativeDestination = removeDiskPathPrefix( arguments.destination );
+
+		if ( !arguments.createPath && !this.directoryExists( relativeDestination ) ) {
 			throw(
 				type    = "cbfs.DirectoryNotFoundException",
 				message = "The destination directory [#destinationPath#] does not exist and the createPath argument is false."
@@ -906,19 +913,29 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 		}
 
 		var bucketAssets = files(
-			directory = sourcePath,
+			directory = relativeSource,
 			filter    = arguments.filter,
 			recurse   = arguments.recurse
 		);
 
 		bucketAssets.each( function( asset ){
-			var destinationPath = buildPath( replace( asset.key, source, destination ) );
+			var relativeKey    = removeDiskPathPrefix( asset.key );
+			var destinationKey = len( relativeSource )
+			 ? replaceNoCase(
+				relativeKey,
+				relativeSource,
+				relativeDestination,
+				"one"
+			)
+			 : relativeKey;
+
+			var destinationPath = buildPath( destinationKey );
 			variables.s3.copyObject(
 				fromBucket = variables.properties.bucketName,
-				fromURI    = buildPath( asset.key ),
+				fromURI    = asset.key,
 				toBucket   = variables.properties.bucketName,
 				toURI      = destinationPath,
-				acl        = visibility( asset.key )
+				acl        = visibility( relativeKey )
 			);
 			evictFromCache( destinationPath );
 		} );
@@ -1013,9 +1030,11 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 					delimiter  = ""
 				)
 				.each( function( file ){
+					// file.key is a full S3 key, so it must be stripped back to a disk-relative
+					// path before re-entering deleteDirectory(), which builds the path itself.
 					if ( file.isDirectory ) {
 						deleteDirectory(
-							directory      = file.key,
+							directory      = removeDiskPathPrefix( file.key ),
 							recurse        = true,
 							throwOnMissing = throwOnMissing
 						);

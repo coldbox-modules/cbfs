@@ -9,6 +9,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- BOX-184 - `temporaryURL()` now works against S3-compatible endpoints that do not support virtual-host addressing (IP addresses, `minio:9000`, SeaweedFS). The bundled `s3sdk` `getAuthenticatedURL()` always built a virtual-host-style host and signed the bare object key, producing unresolvable URLs and `SignatureDoesNotMatch` responses under the default `urlStyle = "path"`. Presigned URLs now honour `urlStyle` for both the host and the signed path.
+- BOX-193 - S3 disks with a configured `path` no longer apply the disk path twice in `move()`, `copyDirectory()`, and recursive `deleteDirectory()`. `move()` resolved the source ACL from an already-built key (producing a doubled prefix and a 404 for the ACL lookup, surfaced on Lucee), then routed the built key back through `delete()` and never deleted the source. `copyDirectory()` passed built keys into `buildPath()`/`visibility()`, and the `deleteDirectory()` recursion handed full keys back to itself. All key construction now applies the disk path exactly once.
+
+### Changed
+
+- BOX-193 - The bundled `s3sdk` `s3Request()` now determines request failures from the HTTP status code instead of the engine-supplied `errorDetail`. Engines that leave `errorDetail` empty on failed requests previously made 404s look like successes, so callers could silently proceed with empty responses. `HEAD` 404s remain non-errors so `objectExists()` still works.
+
 ## [1.2.1] - 2026-10-28
 
 ### Fixed

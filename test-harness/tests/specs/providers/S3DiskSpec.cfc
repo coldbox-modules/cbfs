@@ -53,6 +53,55 @@ component extends="cbfs.models.testing.AbstractDiskSpec" {
 			} )
 
 			// /********************************************************/
+			// /** Presigned URLs (BOX-184) **/
+			// /********************************************************/
+			describe( "presigned urls", function(){
+				beforeEach( function( currentSpec ){
+					variables.presignedPath = "box-184-" & createUUID() & ".txt";
+					variables.bucketName    = disk.getProperties().bucketName;
+					variables.endpointHost  = disk.getS3().getURLEndpointHostname();
+					variables.sslEnabled    = disk.getS3().getSSL();
+
+					disk.create(
+						path      = variables.presignedPath,
+						contents  = "BOX-184 presigned payload",
+						overwrite = true
+					);
+				} );
+
+				afterEach( function( currentSpec ){
+					// delete() returns false when the object is already gone, so no guard needed
+					disk.delete( variables.presignedPath );
+				} );
+
+				it( "builds a path-style url that does not put the bucket in the host", function(){
+					var signedURL = disk.temporaryURL( variables.presignedPath );
+
+					expect( signedURL ).toStartWith(
+						( variables.sslEnabled ? "https://" : "http://" ) & variables.endpointHost & "/#variables.bucketName#/"
+					);
+					expect( signedURL ).toInclude( variables.presignedPath );
+					expect( signedURL ).toInclude( "X-Amz-Signature=" );
+					expect( signedURL ).notToInclude(
+						"#variables.bucketName#.#variables.endpointHost#",
+						"Presigned URLs must not use virtual-host style when urlStyle is path"
+					);
+				} );
+
+				it( "produces a signed url that can actually download the file", function(){
+					var signedURL = disk.temporaryURL( variables.presignedPath );
+
+					cfhttp( url = "#signedURL#", result = "local.httpResponse" );
+
+					expect( local.httpResponse.Responseheader.status_code ?: 0 ).toBe(
+						"200",
+						local.httpResponse.fileContent
+					);
+					expect( local.httpResponse.fileContent ).toBe( "BOX-184 presigned payload" );
+				} );
+			} );
+
+			// /********************************************************/
 			// /** Disks with a configured path (BOX-193) **/
 			// /********************************************************/
 			describe( "a disk with a configured path", function(){
@@ -134,6 +183,54 @@ component extends="cbfs.models.testing.AbstractDiskSpec" {
 
 					expect( variables.pathDisk.exists( "move-destination.txt" ) ).toBeTrue();
 					expect( variables.pathDisk.exists( "move-source.txt" ) ).toBeFalse();
+				} );
+
+				it( "copies a file without touching the source", function(){
+					// copy() resolved the ACL from a built key before, doubling the disk path
+					// and 404ing on engines that surface failed HTTP requests.
+					variables.pathDisk.create(
+						path      = "copy-source.txt",
+						contents  = "copy me",
+						overwrite = true
+					);
+
+					variables.pathDisk.copy( "copy-source.txt", "copy-destination.txt" );
+
+					expect( variables.pathDisk.exists( "copy-destination.txt" ) ).toBeTrue();
+					expect( variables.pathDisk.exists( "copy-source.txt" ) ).toBeTrue();
+				} );
+
+				it( "copies a directory without re-applying the disk path", function(){
+					variables.pathDisk.createDirectory( "dir-copy-source" );
+					variables.pathDisk.create(
+						path      = "dir-copy-source/file.txt",
+						contents  = "dir copy",
+						overwrite = true
+					);
+
+					expect( function(){
+						variables.pathDisk.copyDirectory(
+							source      = "dir-copy-source",
+							destination = "dir-copy-destination"
+						);
+					} ).notToThrow();
+
+					expect( variables.pathDisk.exists( "dir-copy-destination/file.txt" ) ).toBeTrue();
+				} );
+
+				it( "moves a directory recursively", function(){
+					variables.pathDisk.createDirectory( "dir-move-source" );
+					variables.pathDisk.createDirectory( "dir-move-source/nested" );
+					variables.pathDisk.create(
+						path      = "dir-move-source/nested/deep.txt",
+						contents  = "deep",
+						overwrite = true
+					);
+
+					variables.pathDisk.moveDirectory( "dir-move-source", "dir-move-destination" );
+
+					expect( variables.pathDisk.exists( "dir-move-destination/nested/deep.txt" ) ).toBeTrue();
+					expect( variables.pathDisk.exists( "dir-move-source/nested/deep.txt" ) ).toBeFalse();
 				} );
 
 				it( "lists nested contents recursively without re-applying the disk path", function(){
