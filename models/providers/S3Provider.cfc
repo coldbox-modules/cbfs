@@ -986,52 +986,62 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 		boolean recurse        = true,
 		boolean throwOnMissing = false
 	){
-		arguments.directory = buildDirectoryPath( arguments.directory );
+		// Keep the caller-supplied (disk-relative) directory for the existence check
+		// so the disk path is applied exactly once, then build the full S3 prefix for
+		// every subsequent S3 operation. Reusing the full key through the public
+		// methods would re-apply the disk path (see BOX-193).
+		var relativeDirectory = arguments.directory;
+		var fullDirectory     = buildDirectoryPath( relativeDirectory );
 
-		var exists = this.directoryExists( directory );
-
-		if ( !exists ) {
+		if ( !this.directoryExists( relativeDirectory ) ) {
 			if ( arguments.throwOnMissing ) {
 				throw(
 					type    = "cbfs.DirectoryNotFoundException",
-					message = "Directory [#arguments.directory#] not found."
+					message = "Directory [#relativeDirectory#] not found."
 				);
 			}
 			return false;
 		}
 
-		var results = variables.s3
-			.getBucket( bucketName = variables.properties.bucketName, prefix = arguments.directory )
-			.filter( function( file ){
-				return file.key != directory;
-			} );
-
 		var foundDirectory = false;
 
-		results.each( function( file ){
-			if ( file.isDirectory ) {
-				if ( recurse ) {
-					deleteDirectory(
-						directory      = file.key,
-						recurse        = true,
-						throwOnMissing = throwOnMissing
-					);
-				} else {
-					foundDirectory = true;
-				}
-			} else {
-				delete( path = file.key, throwOnMissing = throwOnMissing );
-				evictFromCache( file.key );
-			}
-		} );
+		if ( arguments.recurse ) {
+			variables.s3
+				.getBucket(
+					bucketName = variables.properties.bucketName,
+					prefix     = fullDirectory,
+					delimiter  = ""
+				)
+				.each( function( file ){
+					if ( file.isDirectory ) {
+						deleteDirectory(
+							directory      = file.key,
+							recurse        = true,
+							throwOnMissing = throwOnMissing
+						);
+					} else {
+						variables.s3.deleteObject( bucketName = variables.properties.bucketName, uri = file.key );
+						evictFromCache( file.key );
+					}
+				} );
+		} else {
+			variables.s3
+				.getBucket( bucketName = variables.properties.bucketName, prefix = fullDirectory )
+				.each( function( file ){
+					if ( file.key == fullDirectory || file.isDirectory ) {
+						foundDirectory = true;
+						return;
+					}
+					variables.s3.deleteObject( bucketName = variables.properties.bucketName, uri = file.key );
+					evictFromCache( file.key );
+				} );
+		}
 
-		delete( path = arguments.directory, throwOnMissing = arguments.throwOnMissing );
+		evictFromCache( fullDirectory );
 
-		evictFromCache( arguments.directory );
+		intercept.announce( "cbfsOnDirectoryDelete", { "directory" : fullDirectory, "disk" : this } );
 
-		intercept.announce( "cbfsOnDirectoryDelete", { "directory" : arguments.directory, "disk" : this } );
-
-		return !foundDirectory ? true : false;
+		return !foundDirectory;
 	}
 
 	/**
@@ -1099,7 +1109,7 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 					if ( recurse && item.key != sourcePath ) {
 						agg.append(
 							contents(
-								directory = item.key,
+								directory = removeDiskPathPrefix( item.key ),
 								filter    = filter,
 								sort      = sort,
 								recurse   = recurse,
@@ -1447,6 +1457,32 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 			arguments.path &= "/";
 		}
 		return arguments.path;
+	}
+
+	/**
+	 * Strips the configured disk path prefix from a full S3 key, returning the
+	 * disk-relative path. Used internally so full keys can be passed back through
+	 * public methods without re-applying the disk path.
+	 *
+	 * @path The full S3 key
+	 */
+	private function removeDiskPathPrefix( required string path ){
+		var diskPath = getProperties().path;
+
+		if ( !len( diskPath ) ) {
+			return arguments.path;
+		}
+
+		// Normalize the configured disk path to a "/"-terminated prefix, since full
+		// keys built via `buildPath()` join the disk path and the relative path with a "/".
+		var prefix = diskPath;
+		if ( right( prefix, 1 ) != "/" ) {
+			prefix &= "/";
+		}
+
+		return left( arguments.path, len( prefix ) ) == prefix
+		 ? mid( arguments.path, len( prefix ) + 1 )
+		 : arguments.path;
 	}
 
 	/**
