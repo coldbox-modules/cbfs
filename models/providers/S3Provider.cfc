@@ -444,13 +444,21 @@ component accessors="true" extends="cbfs.models.AbstractDiskProvider" {
 		arguments.source      = buildPath( arguments.source );
 		arguments.destination = buildPath( arguments.destination );
 
-		variables.s3.copyObject(
-			fromBucket = variables.properties.bucketName,
-			fromURI    = arguments.source,
-			toBucket   = variables.properties.bucketName,
-			toURI      = arguments.destination,
-			acl        = visibility( arguments.source )
-		);
+		try {
+			variables.s3.renameObject(
+				fromBucket = variables.properties.bucketName,
+				fromURI    = arguments.source,
+				toBucket   = variables.properties.bucketName,
+				toURI      = arguments.destination,
+				acl        = visibility( arguments.source )
+			);
+		} catch( any e ){
+			throw(
+				type    = "cbfs.FileMoveException",
+				message = "Failed to move file from source to destination [Bucket: #variables.properties.bucketName#, Path: #arguments.source# -> #arguments.destination#]",
+				detail  = len( e.detail ) ? e.detail : e.message
+			);
+		}
 
 		evictFromCache( [ arguments.source, arguments.destination ] );
 
